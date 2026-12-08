@@ -7,7 +7,7 @@
 // Settings (defaults write local.wx.widget KEY VALUE):
 //   wx        path of the wx binary (default: found in the usual dirs)
 //   interval  seconds between refreshes (default 600)
-//   theme     gruvbox (default), railscasts, classic or graphite: see Theme
+//   theme     railscasts (default), gruvbox, classic or graphite: see Theme
 //   opacity   the panel's, 0 to 1 (default 0.5)
 import AppKit
 import SwiftUI
@@ -160,10 +160,10 @@ func appleScript(_ s: String) -> String {
 
 // Theme is the widget's look, chosen with `defaults write local.wx.widget
 // theme NAME`:
+//   railscasts  sand-yellow temperatures, steel-blue rain, rust-orange
+//               heads on its #2b2b2b (the default; as wx tui)
 //   gruvbox     gold temperatures, aqua lows and rain, orange heads, warm
-//               greys on gruvbox's dark panel (the default; as wx tui)
-//   railscasts  Railscasts: sand-yellow temperatures, steel-blue rain,
-//               orange heads on its #2b2b2b
+//               greys on gruvbox's dark panel
 //   classic     mailsync's classic widget: yellow and sky blue
 //   graphite    the system font, white temperatures
 // All on a translucent, blurred panel (kitty's blur).
@@ -205,10 +205,10 @@ func hex(_ v: UInt32) -> Color {
 
 var theme: Theme {
     switch Settings.d.string(forKey: "theme") {
-    case "railscasts": return .railscasts
+    case "gruvbox": return .gruvbox
     case "classic": return .classic
     case "graphite": return .graphite
-    default: return .gruvbox
+    default: return .railscasts
     }
 }
 

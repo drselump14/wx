@@ -25,19 +25,19 @@ const (
 	hoursShown  = 24
 )
 
-// Gruvbox palette (design option 4) on neutral dark focus (option A):
-// gold temperatures, aqua lows and rain, orange accent, warm grey labels.
+// Railscasts palette on neutral dark focus (design option A): sand-yellow
+// temperatures, steel-blue lows and rain, rust-orange accent, grey labels.
 var (
-	cAccent = lipgloss.Color("#fe8019") // orange: title, focus, selection, cursor
-	cMuted  = lipgloss.Color("#a89984") // warm grey labels
-	cSubtle = lipgloss.Color("#ebdbb2") // conditions text
+	cAccent = lipgloss.Color("#cc7833") // rust orange: title, focus, selection, cursor
+	cMuted  = lipgloss.Color("#a09a94") // grey labels
+	cSubtle = lipgloss.Color("#e6e1dc") // conditions text
 	cBorder = lipgloss.Color("#4b5563") // rules, empty bar track
-	cBlue   = lipgloss.Color("#83a598") // aqua: lows, rain
-	cCyan   = lipgloss.Color("#83a598")
-	cGreen  = lipgloss.Color("#b8bb26")
-	cYellow = lipgloss.Color("#fabd2f") // gold: temperatures
-	cRed    = lipgloss.Color("#fb4934")
-	cPurple = lipgloss.Color("#d3869b")
+	cBlue   = lipgloss.Color("#6d9cbe") // steel blue: lows, rain
+	cCyan   = lipgloss.Color("#6d9cbe")
+	cGreen  = lipgloss.Color("#a5c261")
+	cYellow = lipgloss.Color("#ffc66d") // sand yellow: temperatures
+	cRed    = lipgloss.Color("#da4939")
+	cPurple = lipgloss.Color("#b6b3eb")
 	cWhite  = lipgloss.Color("#ffffff")
 	cSelBg  = lipgloss.Color("#1f1f1f") // selected day, inside the #2b2b2b focus
 	cDark   = lipgloss.Color("#1f1f1f")

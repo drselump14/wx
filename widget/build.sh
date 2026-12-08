@@ -7,7 +7,7 @@
 #   widget/build.sh uninstall    stop and remove it
 #
 # DEST: where the app goes (default ~/.local/state/wx).
-# Settings: defaults write local.wx.widget theme railscasts   # gruvbox (default), classic, graphite
+# Settings: defaults write local.wx.widget theme gruvbox   # railscasts (default), classic, graphite
 #           defaults write local.wx.widget opacity 0.3
 #           defaults write local.wx.widget interval -int 300
 set -eu
