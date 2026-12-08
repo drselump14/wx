@@ -201,3 +201,123 @@ func weatherContext(loc Location, f *Forecast) string {
 	}
 	return b.String()
 }
+
+type JSONForecast struct {
+	Location Location `json:"location"`
+	Metric   bool     `json:"metric"`
+	Timezone string   `json:"timezone"`
+	Units    struct {
+		Temp   string `json:"temp"`
+		Wind   string `json:"wind"`
+		Precip string `json:"precip"`
+	} `json:"units"`
+	Current struct {
+		Time     string  `json:"time"`
+		Temp     float64 `json:"temp"`
+		Feels    float64 `json:"feels"`
+		Humidity float64 `json:"humidity"`
+		Code     int     `json:"code"`
+		Icon     string  `json:"icon"`
+		Desc     string  `json:"desc"`
+		Wind     float64 `json:"wind"`
+		WindDir  string  `json:"wind_dir"`
+		Precip   float64 `json:"precip"`
+		IsDay    int     `json:"is_day"`
+	} `json:"current"`
+	Hourly []JSONHour `json:"hourly"`
+	Daily  []JSONDay  `json:"daily"`
+}
+
+type JSONHour struct {
+	Time       string  `json:"time"`
+	Clock      string  `json:"clock"`
+	Temp       float64 `json:"temp"`
+	PrecipProb float64 `json:"precip_prob"`
+	Precip     float64 `json:"precip"`
+	Code       int     `json:"code"`
+	Icon       string  `json:"icon"`
+	Desc       string  `json:"desc"`
+	Wind       float64 `json:"wind"`
+	IsDay      int     `json:"is_day"`
+}
+
+type JSONDay struct {
+	Date       string  `json:"date"`
+	Code       int     `json:"code"`
+	Icon       string  `json:"icon"`
+	Desc       string  `json:"desc"`
+	Min        float64 `json:"min"`
+	Max        float64 `json:"max"`
+	PrecipProb float64 `json:"precip_prob"`
+	PrecipSum  float64 `json:"precip_sum"`
+	UV         float64 `json:"uv"`
+	WindMax    float64 `json:"wind_max"`
+	Sunrise    string  `json:"sunrise"`
+	Sunset     string  `json:"sunset"`
+}
+
+func buildJSONForecast(loc Location, metric bool, f *Forecast) JSONForecast {
+	out := JSONForecast{
+		Location: loc,
+		Metric:   metric,
+		Timezone: f.Timezone,
+	}
+	out.Units.Temp = f.TempUnit()
+	out.Units.Wind = f.WindUnit()
+	out.Units.Precip = f.PrecipUnit()
+
+	c := f.Current
+	cIcon, cDesc := wmo(c.Code, c.IsDay)
+	out.Current.Time = c.Time
+	out.Current.Temp = c.Temp
+	out.Current.Feels = c.Feels
+	out.Current.Humidity = c.Humidity
+	out.Current.Code = c.Code
+	out.Current.Icon = cIcon
+	out.Current.Desc = cDesc
+	out.Current.Wind = c.Wind
+	out.Current.WindDir = compass(c.WindDir)
+	out.Current.Precip = c.Precip
+	out.Current.IsDay = c.IsDay
+
+	h := f.Hourly
+	s := hourStart(f)
+	for i := s; i < s+24 && i < len(h.Time); i++ {
+		code := at(h.Code, i)
+		isDay := at(h.IsDay, i)
+		icon, desc := wmo(code, isDay)
+		out.Hourly = append(out.Hourly, JSONHour{
+			Time:       h.Time[i],
+			Clock:      clock(h.Time[i]),
+			Temp:       at(h.Temp, i),
+			PrecipProb: at(h.PrecipProb, i),
+			Precip:     at(h.Precip, i),
+			Code:       code,
+			Icon:       icon,
+			Desc:       desc,
+			Wind:       at(h.Wind, i),
+			IsDay:      isDay,
+		})
+	}
+
+	d := f.Daily
+	for i, day := range d.Time {
+		code := at(d.Code, i)
+		icon, desc := wmo(code, 1)
+		out.Daily = append(out.Daily, JSONDay{
+			Date:       day,
+			Code:       code,
+			Icon:       icon,
+			Desc:       desc,
+			Min:        at(d.Min, i),
+			Max:        at(d.Max, i),
+			PrecipProb: at(d.PrecipProb, i),
+			PrecipSum:  at(d.PrecipSum, i),
+			UV:         at(d.UV, i),
+			WindMax:    at(d.WindMax, i),
+			Sunrise:    clock(at(d.Sunrise, i)),
+			Sunset:     clock(at(d.Sunset, i)),
+		})
+	}
+	return out
+}
