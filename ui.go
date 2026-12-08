@@ -20,33 +20,36 @@ const (
 	cacheTTL    = 10 * time.Minute
 	debounce    = 150 * time.Millisecond
 	chordWindow = 600 * time.Millisecond
-	dailyH      = 8  // 6 content rows + border
-	hourlyH     = 10 // 8 content rows + border
+	dailyRows   = 5 // content rows under the Daily rule
+	hourlyRows  = 4 // content rows under the Hourly rule
 	hoursShown  = 24
 )
 
-// Tokyo Night palette.
+// Gruvbox palette (design option 4) on neutral dark focus (option A):
+// gold temperatures, aqua lows and rain, orange accent, warm grey labels.
 var (
-	cAccent = lipgloss.Color("#ff9e64")
-	cMuted  = lipgloss.Color("#7f87b0")
-	cSubtle = lipgloss.Color("#9aa5ce")
-	cBorder = lipgloss.Color("#3b4261")
-	cBlue   = lipgloss.Color("#7aa2f7")
-	cCyan   = lipgloss.Color("#7dcfff")
-	cGreen  = lipgloss.Color("#9ece6a")
-	cYellow = lipgloss.Color("#e0af68")
-	cRed    = lipgloss.Color("#f7768e")
-	cPurple = lipgloss.Color("#bb9af7")
-	cDark   = lipgloss.Color("#1a1b26")
-	cSelBg  = lipgloss.Color("#292e42")
-	cBarBg  = lipgloss.Color("#24283b")
+	cAccent = lipgloss.Color("#fe8019") // orange: title, focus, selection, cursor
+	cMuted  = lipgloss.Color("#a89984") // warm grey labels
+	cSubtle = lipgloss.Color("#ebdbb2") // conditions text
+	cBorder = lipgloss.Color("#4b5563") // rules, empty bar track
+	cBlue   = lipgloss.Color("#83a598") // aqua: lows, rain
+	cCyan   = lipgloss.Color("#83a598")
+	cGreen  = lipgloss.Color("#b8bb26")
+	cYellow = lipgloss.Color("#fabd2f") // gold: temperatures
+	cRed    = lipgloss.Color("#fb4934")
+	cPurple = lipgloss.Color("#d3869b")
+	cWhite  = lipgloss.Color("#ffffff")
+	cSelBg  = lipgloss.Color("#1f1f1f") // selected day, inside the #2b2b2b focus
+	cDark   = lipgloss.Color("#1f1f1f")
 
-	sMuted  = lipgloss.NewStyle().Foreground(cMuted)
-	sSubtle = lipgloss.NewStyle().Foreground(cSubtle)
-	sAccent = lipgloss.NewStyle().Foreground(cAccent).Bold(true)
-	sErr    = lipgloss.NewStyle().Foreground(cRed).Bold(true).Background(cBarBg)
-	sPill   = lipgloss.NewStyle().Foreground(cDark).Bold(true).Padding(0, 1)
-	sBar    = lipgloss.NewStyle().Background(cBarBg)
+	sMuted   = lipgloss.NewStyle().Foreground(cMuted)
+	sSubtle  = lipgloss.NewStyle().Foreground(cSubtle)
+	sAccent  = lipgloss.NewStyle().Foreground(cAccent).Bold(true)
+	sTitle   = lipgloss.NewStyle().Bold(true).Foreground(cAccent)
+	sSection = lipgloss.NewStyle().Foreground(cMuted).Bold(true)
+	sOK      = lipgloss.NewStyle().Foreground(cGreen)
+	sErr     = lipgloss.NewStyle().Foreground(cRed)
+	sSel     = lipgloss.NewStyle().Bold(true).Foreground(cWhite)
 )
 
 const helpText = `Moving
@@ -677,12 +680,15 @@ func (m *model) stopAI() {
 
 // ───────────────────────── layout & rendering ─────────────────────────
 
-func (m *model) chatH() int { return max(6, m.h-1-dailyH-hourlyH-1) }
+// chatRows is what the chat section gets: the rest of the screen after the
+// top line, the Daily and Hourly sections (rules and blank lines between) and
+// the footer.
+func (m *model) chatRows() int { return max(3, m.h-2-(1+dailyRows)-1-(1+hourlyRows)-1-1-2) }
 
 func (m *model) layout() {
-	m.chatVP.Width = max(1, m.w-4)
-	m.chatVP.Height = max(1, m.chatH()-2-2) // border, separator + input
-	m.aiInput.Width = max(10, m.w-12)
+	m.chatVP.Width = max(1, m.w-2)
+	m.chatVP.Height = max(1, m.chatRows()-1) // the ask line under it
+	m.aiInput.Width = max(10, m.w-10)
 }
 
 func (m *model) renderAI() {
@@ -711,32 +717,36 @@ func (m *model) renderAI() {
 	m.lastRender = time.Now()
 }
 
-func tempColor(t float64, metric bool) lipgloss.Color {
-	c := t
-	if !metric {
-		c = (t - 32) * 5 / 9
-	}
-	switch {
-	case c < 0:
-		return cBlue
-	case c < 10:
-		return cCyan
-	case c < 20:
-		return cGreen
-	case c < 28:
-		return cYellow
-	}
-	return cRed
-}
+// tempColor is the widget's: every temperature in yellow.
+func tempColor(float64, bool) lipgloss.Color { return cYellow }
 
-func rainColor(p float64) lipgloss.Color {
+// Rain is what matters most, so it is drawn loudest: likely rain (50%+)
+// as a solid aqua block with dark text, possible rain (20–49%) bold aqua,
+// unlikely rain plain grey.
+var (
+	sRainLikely   = lipgloss.NewStyle().Background(cBlue).Foreground(cDark).Bold(true)
+	sRainPossible = lipgloss.NewStyle().Foreground(cBlue).Bold(true)
+	sRainNo       = lipgloss.NewStyle().Foreground(cMuted)
+)
+
+func rainStyle(p float64) lipgloss.Style {
 	switch {
 	case p >= 50:
-		return cBlue
+		return sRainLikely
 	case p >= 20:
-		return cCyan
+		return sRainPossible
 	}
-	return cMuted
+	return sRainNo
+}
+
+// rainChip is "☂ 80%" styled by how likely rain is (padded into a block
+// when likely, so it reads as a chip).
+func rainChip(p float64) seg {
+	txt := fmt.Sprintf("☂ %.0f%%", p)
+	if p >= 50 {
+		txt = " " + txt + " "
+	}
+	return seg{txt, rainStyle(p)}
 }
 
 func iconColor(icon string) lipgloss.Color {
@@ -765,8 +775,8 @@ func center(s string, w int) string {
 	return strings.Repeat(" ", gap/2) + s + strings.Repeat(" ", gap-gap/2)
 }
 
-// seg is one styled run of text. Cells are built from segs so a selection
-// background can be applied to every run (nested ANSI resets would drop it).
+// seg is one styled run of text. Cells are built from segs so the selection
+// (bold, cSelBg) can be applied to every run (nested ANSI resets would drop it).
 type seg struct {
 	s  string
 	st lipgloss.Style
@@ -797,7 +807,10 @@ func cell(segs []seg, w int, sel bool, centered bool) string {
 		used += lipgloss.Width(txt)
 		st := s.st
 		if sel {
-			st = st.Background(cSelBg)
+			st = st.Bold(true)
+			if _, none := st.GetBackground().(lipgloss.NoColor); none {
+				st = st.Background(cSelBg)
+			}
 		}
 		if txt != "" {
 			b.WriteString(st.Render(txt))
@@ -858,18 +871,21 @@ func (m *model) dailyView(f *Forecast, W int) string {
 		}
 		lines := [][]seg{
 			{seg{name, nameSt}},
-			{fgs(iconColor(icon), icon)},
+			{fgs(iconColor(icon), icon), plain("  "), rainChip(pp)},
 			{fgs(cSubtle, ansi.Truncate(desc, inner, "…"))},
 			{
 				seg{fmt.Sprintf("%.0f%s", mx, deg), lipgloss.NewStyle().Foreground(tempColor(mx, m.cfg.Metric)).Bold(true)},
 				fgs(cMuted, sep),
-				fgs(tempColor(mn, m.cfg.Metric), fmt.Sprintf("%.0f%s", mn, deg)),
+				fgs(cBlue, fmt.Sprintf("%.0f%s", mn, deg)),
 			},
 			bar,
-			{fgs(rainColor(pp), fmt.Sprintf("☂ %.0f%%", pp))},
 		}
 		for r, l := range lines {
-			rows[r].WriteString(cell(append([]seg{plain(" ")}, l...), w-1, sel, false) + " ")
+			lead := plain(" ")
+			if sel && r == 0 {
+				lead = fgs(cAccent, "▸")
+			}
+			rows[r].WriteString(cell(append([]seg{lead}, l...), w-1, sel, false) + " ")
 		}
 	}
 	out := make([]string, len(rows))
@@ -894,13 +910,8 @@ func (m *model) hourlyView(f *Forecast, W int) string {
 		start = m.hour - nvis + 1
 	}
 	vis := idx[start : start+nvis]
-	lo, hi := math.Inf(1), math.Inf(-1)
-	for _, i := range vis {
-		lo, hi = math.Min(lo, at(h.Temp, i)), math.Max(hi, at(h.Temp, i))
-	}
 	deg := degree(f.TempUnit())
-	levels := []rune(" ▁▂▃▄▅▆▇█")
-	labels := []string{"temp", "", "", "", "time", "sky", "rain", "wind"}
+	labels := []string{"time", "sky", "temp", "rain"}
 	rows := make([]strings.Builder, len(labels))
 	for r, l := range labels {
 		rows[r].WriteString(sMuted.Render(padR(l, labelW)))
@@ -909,31 +920,24 @@ func (m *model) hourlyView(f *Forecast, W int) string {
 		sel := start+c == m.hour
 		t, pp := at(h.Temp, i), at(h.PrecipProb, i)
 		col := tempColor(t, m.cfg.Metric)
-		lvl := 2 + int(22*(t-lo)/math.Max(hi-lo, 1e-9)) // eighths of a cell, 3 rows tall
-		rows[0].WriteString(cell([]seg{fgs(col, fmt.Sprintf("%.0f%s", t, deg))}, cw, sel, true))
-		bw := max(1, cw-2)
-		for r := 0; r < 3; r++ {
-			fill := max(0, min(8, lvl-(2-r)*8))
-			rows[1+r].WriteString(cell([]seg{fgs(col, strings.Repeat(string(levels[fill]), bw))}, cw, sel, true))
-		}
+		rows[2].WriteString(cell([]seg{fgs(col, fmt.Sprintf("%.0f%s", t, deg))}, cw, false, true))
 		hh := clock(h.Time[i])[:2]
 		if sel {
-			rows[4].WriteString(lipgloss.NewStyle().Foreground(cDark).Background(cAccent).Bold(true).Render(center(hh, cw)))
+			rows[0].WriteString(lipgloss.NewStyle().Foreground(cDark).Background(cAccent).Bold(true).Render(center(hh, cw)))
 		} else {
 			tc := cSubtle
 			if hh == "00" {
 				tc = cAccent
 			}
-			rows[4].WriteString(cell([]seg{fgs(tc, hh)}, cw, false, true))
+			rows[0].WriteString(cell([]seg{fgs(tc, hh)}, cw, false, true))
 		}
 		icon, _ := wmo(at(h.Code, i), at(h.IsDay, i))
-		rows[5].WriteString(cell([]seg{fgs(iconColor(icon), icon)}, cw, sel, true))
+		rows[1].WriteString(cell([]seg{fgs(iconColor(icon), icon)}, cw, false, true))
 		rain := "·"
 		if pp > 0 {
 			rain = fmt.Sprintf("%.0f%%", pp)
 		}
-		rows[6].WriteString(cell([]seg{fgs(rainColor(pp), rain)}, cw, sel, true))
-		rows[7].WriteString(cell([]seg{fgs(cSubtle, fmt.Sprintf("%.0f", at(h.Wind, i)))}, cw, sel, true))
+		rows[3].WriteString(rainStyle(pp).Render(center(rain, cw)))
 	}
 	out := make([]string, len(rows))
 	for i := range rows {
@@ -942,91 +946,100 @@ func (m *model) hourlyView(f *Forecast, W int) string {
 	return strings.Join(out, "\n")
 }
 
-// box draws a rounded border with a pre-styled title, padding content to w×h.
-func box(title, content string, w, h int, focused bool) string {
-	bc := cBorder
-	if focused {
-		bc = cAccent
-	}
-	bs := lipgloss.NewStyle().Foreground(bc)
-	inner := w - 2
-	t := ansi.Truncate(" "+title+" ", max(0, inner-2), "…")
-	var b strings.Builder
-	b.WriteString(bs.Render("╭─") + t + bs.Render(strings.Repeat("─", max(0, inner-1-lipgloss.Width(t)))+"╮"))
-	lines := strings.Split(content, "\n")
-	for i := 0; i < h-2; i++ {
+// focusBg tints the focused section: a neutral step darker than the
+// terminal's #393939 (design option A).
+const focusBg = "\x1b[48;2;43;43;43m" // #2b2b2b
+
+// section is mailsync's look: a " name ───" rule (bold grey, blue when
+// focused) over its rows, which are padded or cut to exactly rows lines.
+// The focused section's lines get the focusBg background, edge to edge.
+func section(title, content string, w, rows int, focused bool) string {
+	t := ansi.Truncate(title, max(0, w-4), "…")
+	lines := []string{t + " " + lipgloss.NewStyle().Foreground(cBorder).Render(strings.Repeat("─", max(0, w-lipgloss.Width(t)-1)))}
+	body := strings.Split(content, "\n")
+	for i := 0; i < rows; i++ {
 		line := ""
-		if i < len(lines) {
-			line = lines[i]
+		if i < len(body) {
+			line = body[i]
 		}
-		b.WriteString("\n" + bs.Render("│") + " " + padR(line, inner-2) + " " + bs.Render("│"))
+		lines = append(lines, " "+padR(line, w-2))
 	}
-	b.WriteString("\n" + bs.Render("╰"+strings.Repeat("─", max(0, inner))+"╯"))
-	return b.String()
+	if focused {
+		for i, l := range lines {
+			lines[i] = withBg(padR(l, w), focusBg)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// withBg paints bg under a whole styled line: it is set at the start and
+// again after every reset the line's own styles emit (which would clear it).
+func withBg(line, bg string) string {
+	for _, reset := range []string{"\x1b[0m", "\x1b[m", "\x1b[49m"} {
+		line = strings.ReplaceAll(line, reset, reset+bg)
+	}
+	return bg + line + "\x1b[0m"
 }
 
 func paneTitle(n int, name, hint string, focused bool) string {
-	st := sSubtle
+	st := sSection
 	if focused {
-		st = sAccent
+		st = sTitle
 	}
-	return st.Render(fmt.Sprintf("[%d] %s", n, name)) + "  " + sMuted.Render(hint)
+	return st.Render(fmt.Sprintf(" %d %s", n, strings.ToLower(name))) + sMuted.Render("   "+hint)
 }
 
 func (m *model) topBar() string {
-	left := sAccent.Render("wx") + "  "
+	left := sTitle.Render(" wx ") + " "
 	for i, l := range m.cfg.Locations {
 		if i == m.city {
-			left += lipgloss.NewStyle().Background(cAccent).Foreground(cDark).Bold(true).Render(" "+l.Name+" ") + " "
+			left += sOK.Render("●") + " " + sSel.Render(l.Name) + "  "
 		} else {
-			left += sSubtle.Render(" "+l.Name+" ") + " "
+			left += sMuted.Render(l.Name) + "  "
 		}
 	}
-	left += sMuted.Render(" [ ] city")
 	right := ""
 	if _, f := m.curData(); f != nil {
 		c, d, tu := f.Current, f.Daily, f.TempUnit()
 		icon, desc := wmo(c.Code, c.IsDay)
-		right = lipgloss.NewStyle().Foreground(iconColor(icon)).Bold(true).Render(icon+" ") +
+		right = icon + " " +
 			lipgloss.NewStyle().Foreground(tempColor(c.Temp, m.cfg.Metric)).Bold(true).Render(fmt.Sprintf("%.0f%s", c.Temp, tu)) +
 			" " + desc +
 			sMuted.Render("  feels ") + fmt.Sprintf("%.0f°", c.Feels) +
 			sMuted.Render("  hum ") + fmt.Sprintf("%.0f%%", c.Humidity) +
-			sMuted.Render("  wind ") + fmt.Sprintf("%.0f %s %s", c.Wind, f.WindUnit(), compass(c.WindDir)) +
+			"  " + rainNow(f) +
 			sMuted.Render("  sun ") + clock(at(d.Sunrise, 0)) + "–" + clock(at(d.Sunset, 0)) +
 			sMuted.Render("  "+clock(c.Time)+" "+f.TzAbbr)
 	} else if len(m.cfg.Locations) > 0 {
 		right = sMuted.Render("loading…")
 	}
-	room := m.w - 2 - lipgloss.Width(left)
+	room := m.w - 1 - lipgloss.Width(left)
 	right = ansi.Truncate(right, max(0, room-1), "…")
 	gap := max(1, room-lipgloss.Width(right))
-	return ansi.Truncate(" "+left+strings.Repeat(" ", gap)+right, m.w, "")
+	return ansi.Truncate(left+strings.Repeat(" ", gap)+right, m.w, "")
 }
 
-func (m *model) statusLine() string {
-	if m.cmdKind == "/" || m.cmdKind == ":" {
-		return padR(m.cmdInput.View(), m.w)
-	}
-	pill := sPill.Background(cAccent).Render("NORMAL")
+// footer is mailsync's two bottom lines: the flash ("» message", or the
+// / and : command line) and the keys, dim.
+func (m *model) footer() string {
+	var flash string
 	switch {
-	case m.aiBusy:
-		pill = sPill.Background(cBlue).Render("AI…")
-	case m.cmdKind == "ai":
-		pill = sPill.Background(cGreen).Render("INSERT")
+	case m.cmdKind == "/" || m.cmdKind == ":":
+		flash = m.cmdInput.View()
+	case m.status != "" && m.statusErr:
+		flash = sErr.Render("» " + m.status)
+	case m.status != "":
+		flash = sOK.Render("» " + m.status)
 	}
 	unit := "°C"
 	if !m.cfg.Metric {
 		unit = "°F"
 	}
-	hint := sBar.Foreground(cSubtle).Render(fmt.Sprintf(" tab pane · / city · u %s · ? help ", unit))
-	room := m.w - lipgloss.Width(pill) - lipgloss.Width(hint)
-	text := ansi.Truncate(" "+m.status, max(0, room), "…")
-	st := sBar
-	if m.statusErr {
-		st = sErr
+	keys := " h/l day·hour  j/k pane  [ ] city  i ask  A brief  / add  dd del  u " + unit + "  r refresh  ? help  q quit"
+	if m.cmdKind == "ai" {
+		keys = " enter send  esc normal mode  ctrl-c stop answer"
 	}
-	return pill + st.Render(text+strings.Repeat(" ", max(0, room-lipgloss.Width(text)))) + hint
+	return ansi.Truncate(flash, m.w, "…") + "\n" + sMuted.Render(ansi.Truncate(keys, m.w, "…"))
 }
 
 func (m model) View() string {
@@ -1037,7 +1050,7 @@ func (m model) View() string {
 		hb := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cAccent).Padding(1, 2).Render(helpText)
 		return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, hb)
 	}
-	W := m.w - 4
+	W := m.w - 2
 	loc, f := m.curData()
 
 	var daily, hourly string
@@ -1066,8 +1079,7 @@ func (m model) View() string {
 	for len(chatLines) < m.chatVP.Height {
 		chatLines = append(chatLines, "")
 	}
-	chat := strings.Join(chatLines[:m.chatVP.Height], "\n") + "\n" +
-		lipgloss.NewStyle().Foreground(cBorder).Render(strings.Repeat("─", W)) + "\n" + m.aiInput.View()
+	chat := strings.Join(chatLines[:m.chatVP.Height], "\n") + "\n" + m.aiInput.View()
 	modelName := m.cfg.Model
 	if i := strings.Index(modelName, ":"); i >= 0 {
 		modelName = modelName[i+1:]
@@ -1075,10 +1087,19 @@ func (m model) View() string {
 
 	return strings.Join([]string{
 		m.topBar(),
-		box(paneTitle(1, "Daily · 7 days", "h/l day", m.focus == paneDaily), daily, m.w, dailyH, m.focus == paneDaily),
-		box(paneTitle(2, hourTitle, hourHint, m.focus == paneHourly), hourly, m.w, hourlyH, m.focus == paneHourly),
-		box(paneTitle(3, "Chat · "+m.cfg.Backend+" / "+modelName, "i ask · A briefing · ctrl-d/u scroll", m.focus == paneChat),
-			chat, m.w, m.chatH(), m.focus == paneChat),
-		m.statusLine(),
+		"",
+		section(paneTitle(1, "Daily", "7 days · h/l day ", m.focus == paneDaily), daily, m.w, dailyRows, m.focus == paneDaily),
+		"",
+		section(paneTitle(2, hourTitle, hourHint+" ", m.focus == paneHourly), hourly, m.w, hourlyRows, m.focus == paneHourly),
+		"",
+		section(paneTitle(3, "Chat", m.cfg.Backend+" / "+modelName+" · i ask · A briefing ", m.focus == paneChat), chat, m.w, m.chatRows(), m.focus == paneChat),
+		m.footer(),
 	}, "\n")
+}
+
+// rainNow is this hour's rain chance as a chip, for the top line.
+func rainNow(f *Forecast) string {
+	p := at(f.Hourly.PrecipProb, hourStart(f))
+	c := rainChip(p)
+	return c.st.Render(c.s)
 }
