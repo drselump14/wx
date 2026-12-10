@@ -8,7 +8,7 @@
 //   wx        path of the wx binary (default: found in the usual dirs)
 //   interval  seconds between refreshes (default 600)
 //   theme     railscasts (default), gruvbox, classic or graphite: see Theme
-//   opacity   the panel's, 0 to 1 (default 0.5)
+//   opacity   the panel's, 0 to 1 (default 0: fully transparent)
 import AppKit
 import SwiftUI
 
@@ -166,10 +166,9 @@ func appleScript(_ s: String) -> String {
 //               greys on gruvbox's dark panel
 //   classic     mailsync's classic widget: yellow and sky blue
 //   graphite    the system font, white temperatures
-// All on a translucent, blurred panel (kitty's blur).
+// All on a fully transparent panel: text straight on the wallpaper.
 struct Theme {
     let monospaced: Bool
-    let blur: Int
     let tint: CGFloat
     let panel: UInt32 // the panel's colour, under tint
     let temp, label, sec, ter, desc, section, rain, err: Color
@@ -177,22 +176,22 @@ struct Theme {
     func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: monospaced ? .monospaced : .default)
     }
-    static let gruvbox = Theme(monospaced: true, blur: 8, tint: 0.6, panel: 0x282828,
+    static let gruvbox = Theme(monospaced: true, tint: 0, panel: 0x282828,
         temp: hex(0xfabd2f), label: hex(0xebdbb2), sec: hex(0xa89984), ter: hex(0xa89984),
         desc: hex(0xd5c4a1), section: hex(0xfe8019), rain: hex(0x83a598), err: hex(0xfb4934),
         sun: hex(0xfabd2f), moon: hex(0xd3869b), cloud: hex(0xd5c4a1), fog: hex(0xa89984),
         wet: hex(0x83a598), snow: hex(0xebdbb2))
-    static let railscasts = Theme(monospaced: true, blur: 8, tint: 0.6, panel: 0x2b2b2b,
+    static let railscasts = Theme(monospaced: true, tint: 0, panel: 0x2b2b2b,
         temp: hex(0xffc66d), label: hex(0xe6e1dc), sec: hex(0xbc9458), ter: hex(0xa09a94),
         desc: hex(0xd4cfc9), section: hex(0xcc7833), rain: hex(0x6d9cbe), err: hex(0xda4939),
         sun: hex(0xffc66d), moon: hex(0xb6b3eb), cloud: hex(0xd4cfc9), fog: hex(0xa09a94),
         wet: hex(0x6d9cbe), snow: hex(0xe6e1dc))
-    static let classic = Theme(monospaced: true, blur: 8, tint: 0.5, panel: 0x393939,
+    static let classic = Theme(monospaced: true, tint: 0, panel: 0x393939,
         temp: hex(0xfacc15), label: .white, sec: hex(0x9ca3af), ter: hex(0x9ca3af),
         desc: hex(0xd4d4d4), section: hex(0x38bdf8), rain: hex(0x38bdf8), err: hex(0xef4444),
         sun: hex(0xfacc15), moon: hex(0xc4b5fd), cloud: hex(0xd4d4d4), fog: hex(0xa1a1aa),
         wet: hex(0x38bdf8), snow: hex(0xe0f2fe))
-    static let graphite = Theme(monospaced: false, blur: 8, tint: 0.5, panel: 0x393939,
+    static let graphite = Theme(monospaced: false, tint: 0, panel: 0x393939,
         temp: hex(0xf4f4f5), label: hex(0xe4e4e7), sec: hex(0xa1a1aa), ter: hex(0x8b8b93),
         desc: hex(0xe4e4e7), section: hex(0xfb923c), rain: hex(0x7dd3fc), err: hex(0xef4444),
         sun: hex(0xfacc15), moon: hex(0xc4b5fd), cloud: hex(0xd4d4d4), fog: hex(0xa1a1aa),
@@ -372,18 +371,6 @@ struct DragHandle: NSViewRepresentable {
     func updateNSView(_ v: V, context: Context) { v.tint = tint }
 }
 
-// blurBehind blurs what is behind the window by radius points, as kitty's
-// background_blur does (the private CGS call kitty uses; nothing if gone).
-@MainActor func blurBehind(_ w: NSWindow, radius: Int) {
-    typealias Conn = @convention(c) () -> UInt32
-    typealias Blur = @convention(c) (UInt32, Int, Int32) -> Int32
-    guard let h = dlopen(nil, RTLD_NOW),
-          let c = dlsym(h, "CGSMainConnectionID") ?? dlsym(h, "SLSMainConnectionID"),
-          let b = dlsym(h, "CGSSetWindowBackgroundBlurRadius") ?? dlsym(h, "SLSSetWindowBackgroundBlurRadius")
-    else { return }
-    _ = unsafeBitCast(b, to: Blur.self)(unsafeBitCast(c, to: Conn.self)(), w.windowNumber, Int32(radius))
-}
-
 // MARK: window
 
 // Host takes the first click: the widget's app is never active, and a
@@ -395,18 +382,6 @@ final class Host<V: View>: NSHostingView<V> {
 // DesktopWindow sits on the desktop, under every window, on every Space.
 final class DesktopWindow: NSWindow {
     override var canBecomeKey: Bool { true }
-    // Its rounded shape for the window server: the blur behind follows it.
-    @objc var _cornerMask: NSImage? {
-        let r = panelRadius, d = r * 2 + 1
-        let img = NSImage(size: NSSize(width: d, height: d), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
-            return true
-        }
-        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
-        img.resizingMode = .stretch
-        return img
-    }
 }
 
 let panelRadius: CGFloat = 14
@@ -471,7 +446,6 @@ final class App: NSObject, NSApplicationDelegate {
             window.setFrameTopLeftPoint(NSPoint(x: v.minX + 40, y: v.maxY - 40))
         }
         window.orderFront(nil)
-        blurBehind(window, radius: theme.blur)
         host.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: host, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { if let window { self?.fit(window) } }
