@@ -381,6 +381,8 @@ final class Host<V: View>: NSHostingView<V> {
 
 // DesktopWindow sits on the desktop, under every window, on every Space.
 final class DesktopWindow: NSWindow {
+    var displayID: CGDirectDisplayID = 0 // the display it belongs to
+    var placeKey = ""                    // where its place is kept
     override var canBecomeKey: Bool { true }
 }
 
@@ -438,19 +440,64 @@ final class App: NSObject, NSApplicationDelegate {
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         window.isMovableByWindowBackground = true
-        let name = id == CGMainDisplayID() ? "wx-widget" : "wx-widget-\(id)"
-        window.setFrameAutosaveName(name)
+        window.displayID = id
+        window.placeKey = placeKey(id)
         let v = screen.visibleFrame
-        if !window.setFrameUsingName(name) || !v.intersects(window.frame) {
-            // Top left, out of the way of mailsync's widget (top right).
-            window.setFrameTopLeftPoint(NSPoint(x: v.minX + 40, y: v.maxY - 40))
-        }
+        // Top left by default, out of the way of mailsync's widget (top right).
+        window.setFrameOrigin(place(window, on: screen,
+                                    old: [id == CGMainDisplayID() ? "wx-widget" : "wx-widget-\(id)"],
+                                    dflt: NSPoint(x: v.minX + 40, y: v.maxY - 40 - window.frame.height)))
+        keepPlace(window)
         window.orderFront(nil)
         host.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: host, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { if let window { self?.fit(window) } }
         }
         return window
+    }
+
+    // place is where the widget goes on screen: where it was left, from
+    // the display's corner (so it holds wherever the display is arranged),
+    // kept on the screen; else dflt. A place kept by AppKit's autosave
+    // before ("x y w h  screen x y w h", under old) is carried over.
+    func place(_ w: DesktopWindow, on screen: NSScreen, old: [String], dflt: NSPoint) -> NSPoint {
+        let f = screen.frame, v = screen.visibleFrame, d = UserDefaults.standard
+        var p = dflt
+        if let kept = d.string(forKey: w.placeKey)?.split(separator: " ").compactMap({ Double($0) }), kept.count == 2 {
+            p = NSPoint(x: f.minX + kept[0], y: f.minY + kept[1])
+        } else if let o = old.lazy.compactMap({ d.string(forKey: "NSWindow Frame \($0)") }).first?
+                    .split(separator: " ").compactMap({ Double($0) }), o.count >= 6 {
+            p = NSPoint(x: f.minX + o[0] - o[4], y: f.minY + o[1] - o[5])
+        }
+        p.x = min(max(p.x, v.minX), v.maxX - w.frame.width)
+        p.y = max(min(p.y, v.maxY - w.frame.height), v.minY)
+        return p
+    }
+
+    // keepPlace keeps each move of w, but only while it is on its own
+    // display: a display switched off (or to another computer) has macOS
+    // move the widget onto the one left before it is taken away, and
+    // AppKit's autosave kept that spot as the gone display's place.
+    func keepPlace(_ w: DesktopWindow) {
+        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: w, queue: .main) { n in
+            MainActor.assumeIsolated {
+                guard let w = n.object as? DesktopWindow, let sc = w.screen,
+                      sc.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID == w.displayID else { return }
+                let f = sc.frame
+                UserDefaults.standard.set("\(w.frame.minX - f.minX) \(w.frame.minY - f.minY)", forKey: w.placeKey)
+            }
+        }
+    }
+
+    // placeKey: a display's widget's place, by the display's UUID, which
+    // outlives a restart (its CGDirectDisplayID does not).
+    func placeKey(_ id: CGDirectDisplayID) -> String {
+        "place-" + (displayUUID(id) ?? "\(id)")
+    }
+
+    func displayUUID(_ id: CGDirectDisplayID) -> String? {
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
     }
 
     // fit sizes the window to the panel, its bottom edge fixed, on its screen.
